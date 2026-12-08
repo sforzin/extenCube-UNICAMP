@@ -84,7 +84,7 @@ static int senseScan() {
             roRatio[f][ POS[f][0][k] ] = rq;
             roRatio[f][ POS[f][1][k] ] = rcen;
             motionExecute(FACE_TURN[f]);
-            _delay_ms(100);
+            //_delay_ms(100);
         }
     }
     return invalid;
