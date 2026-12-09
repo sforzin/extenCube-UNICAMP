@@ -144,7 +144,6 @@ class StatusBar(ctk.CTkFrame):
         self._method.pack(side="left", padx=20)
         self._busy_label = ctk.CTkLabel(self, text="", text_color=S.WARN_COLOR)
         self._busy_label.pack(side="right", padx=12)
-        self._bar = ctk.CTkProgressBar(self, width=140, mode="indeterminate")
 
     def connection(self, connected, mode_label=""):
         self._dot.configure(text_color=S.OK_COLOR if connected else S.ERR_COLOR)
@@ -155,11 +154,4 @@ class StatusBar(ctk.CTkFrame):
 
     def busy(self, label):
         """label=None encerra o indicador."""
-        if label:
-            self._busy_label.configure(text=label)
-            self._bar.pack(side="right", padx=4)
-            self._bar.start()
-        else:
-            self._bar.stop()
-            self._bar.pack_forget()
-            self._busy_label.configure(text="")
+        self._busy_label.configure(text=label or "")
