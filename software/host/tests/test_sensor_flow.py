@@ -11,6 +11,7 @@ class FakeLink:
     def __init__(self, scan=None, calibrate=None, sense=None, calibrate_ro=None):
         self._scan, self._calibrate, self._sense = scan, calibrate, sense
         self._calibrate_ro = calibrate_ro
+        self._colors = list("WWRRGGYYOOBX")          # k_11 devolve leitura inválida
     def _resolve(self, v):
         if isinstance(v, Exception):      # programado pra falhar
             raise v
@@ -19,6 +20,10 @@ class FakeLink:
     def calibrate(self): return self._resolve(self._calibrate)
     def sense(self):     return self._resolve(self._sense)
     def calibrate_ro(self): return self._resolve(self._calibrate_ro)
+    def read_color(self, ns):
+        if not 0 <= ns < 12:
+            raise ValueError(f"NS fora de 0..11: {ns}")
+        return self._resolve(self._colors[ns])
 
 
 CAL_OK = {'hue':{}, 'sat':{}, 'white_sat_thresh':0.355,
@@ -70,5 +75,15 @@ f = SensorFlow(FakeLink(scan=[True]*12, calibrate=CAL_OK,
 r = f.prepare()
 assert not r.ok and r.step == "calibrate_ro" and r.error == 5, r
 print(f"[ok] prepare com c1* e5 -> parou em '{r.step}': {r.message}")
+
+# 7) Leitura de um sensor (k_<ns>*): cor, 'X' e NS inválido viram StepResult
+f = SensorFlow(FakeLink())
+r = f.read_sensor(4)
+assert r.ok and r.data == {"ns": 4, "color": "G"}, r
+r = f.read_sensor(11)
+assert not r.ok and r.data == {"ns": 11, "color": "X"}, r
+r = f.read_sensor(12)
+assert not r.ok and r.error == 3, r
+print("[ok] read_sensor: cor, X e NS inválido")
 
 print("\n[SUCESSO] lógica do SensorFlow validada sem hardware.")
