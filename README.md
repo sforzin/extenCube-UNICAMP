@@ -118,6 +118,25 @@ resetar a placa. O método (Kociemba, ~20 movimentos, ou M2OP, didático,
 ~200) e a velocidade dos motores ficam em *Configuração* na interface
 (itens 8 e 9 no menu do terminal).
 
+A aba *Cubo 3D* mostra o cubo em 3D, no mesmo estado do robô: ele carrega
+cada leitura do sensoriamento e anima as soluções e sequências enquanto o robô
+as executa. Arraste com o mouse para girar a vista (duplo clique volta à vista
+inicial). Para mover uma face, clique no cubo e use o teclado, ou os botões ao
+lado:
+
+| Tecla | Movimento |
+|---|---|
+| `U` `R` `F` `D` `L` `B` | face no sentido horário (vista de fora da face) |
+| `Shift` + tecla | 180° (ex.: `Shift+R` = R2) |
+| `'` antes da tecla, ou `Ctrl` + tecla | anti-horário (ex.: `'` e `F` = F') |
+| `Backspace` ou `Ctrl+Z` | desfaz o último movimento |
+
+Com *Espelhar no robô* ligado, cada movimento vai também ao robô (os feitos
+enquanto ele está ocupado seguem juntos num único comando, assim que ele
+termina). Desligado, o 3D funciona como simulador: os movimentos ficam no
+histórico e *Enviar* manda os pendentes de uma vez. *Embaralhar* gera 20
+movimentos aleatórios e *Zerar* declara o cubo resolvido, sem mover o robô.
+
 A aba *Sensores* mostra os 12 sensores na casa que cada um lê com o cubo no
 HOME. A borda indica o resultado do último scan (verde responde, vermelha
 muda) e o preenchimento, a última cor lida. Clicar num sensor faz a leitura só
@@ -141,6 +160,7 @@ De dentro de `software/host/`:
 
 ```bash
 python -m tests.test_solver        # adapter + Kociemba + M2OP
+python -m tests.test_cube_model    # modelo do cubo (T0–T4 e Kociemba)
 python -m tests.test_sensor_flow   # regras do sensoriamento (sem hardware)
 python -m tests.test_exec          # regras da execução (sem hardware)
 python -m tests.test_comm COM5     # serial real, com o firmware_dummy no Uno

@@ -6,6 +6,7 @@ Toda operação roda fora da thread da janela (TaskRunner, em outer.py), e os
 fluxos são executados etapa a etapa para mostrar o andamento de cada uma.
 """
 
+import time
 from tkinter import messagebox
 
 import customtkinter as ctk
@@ -20,6 +21,8 @@ from app.ui_ux.controls import ControlPanel
 from app.ui_ux.hud import CubeNet, LogPanel, SolutionPanel, StatusBar
 from app.ui_ux.progress import ProgressPanel
 from app.ui_ux.sensors import SensorMap
+from app.ui_ux.cube3d import Cube3DPanel
+from cube_model import from_letters, to_letters
 
 
 class RaidenApp(ctk.CTk):
@@ -35,6 +38,7 @@ class RaidenApp(ctk.CTk):
         self._state = None             # último estado lido (6x8)
         self._solution = None          # última solução (dict do solver)
         self.runner = TaskRunner(self.after)
+        self._robot_queue = []         # movimentos do cubo 3D aguardando o robô
 
         self.grid_columnconfigure(1, weight=0)
         self.grid_rowconfigure(0, weight=1)
@@ -61,10 +65,14 @@ class RaidenApp(ctk.CTk):
         center = ctk.CTkFrame(self, fg_color="transparent")
         center.grid(row=0, column=1, sticky="nsew", padx=5, pady=10)
         center.grid_columnconfigure(0, weight=1)
-        self.tabs = ctk.CTkTabview(center, height=440)
+        self.tabs = ctk.CTkTabview(center, height=440, command=self._on_tab)
         self.tabs.grid(row=0, column=0, sticky="ew")
         self.tabs.add("Estado do cubo")
+        self.tabs.add("Cubo 3D")
         self.tabs.add("Sensores")
+        self.cube3d = Cube3DPanel(self.tabs.tab("Cubo 3D"), on_robot_moves=self.queue_robot_moves,
+                                  fg_color="transparent")
+        self.cube3d.pack(fill="both", expand=True)
         self.cube = CubeNet(self.tabs.tab("Estado do cubo"), title=False, fg_color="transparent")
         self.cube.pack(fill="both", expand=True)
         self.sensor_map = SensorMap(self.tabs.tab("Sensores"), on_read=self.on_read_sensor,
@@ -96,6 +104,7 @@ class RaidenApp(ctk.CTk):
     def _refresh(self):
         self.controls.set_state(connected=self.rd is not None, busy=self.runner.busy)
         self.sensor_map.set_state(self.rd is not None and not self.runner.busy)
+        self.cube3d.set_state(self.rd is not None)
         self.status.connection(self.rd is not None, self._mode_label)
         self.status.method(self.rd.solver.method if self.rd else "")
 
@@ -114,11 +123,16 @@ class RaidenApp(ctk.CTk):
             if on_done:
                 on_done(result)
             self._refresh()
+            self._flush_robot_queue()
         return wrapper
 
     def _on_error(self, exc, tb):
         self.status.busy(None)
         self.progress.finish(False)
+        if self._robot_queue:
+            self.log.write(f"{len(self._robot_queue)} movimento(s) do cubo 3D descartados: "
+                           "o robô pode não estar no mesmo estado do 3D.", "warn")
+            self._robot_queue = []
         if isinstance(exc, ProtocolError):
             self.log.write(f"Serial/conexão: {exc}. Confira o cabo e reconecte.", "err")
         elif isinstance(exc, SerialConnectionError):
@@ -198,6 +212,7 @@ class RaidenApp(ctk.CTk):
             self.rd.close()
             self.rd = None
             self._mode_label = ""
+            self._robot_queue = []
             self.log.write("Desconectado.")
             self._refresh()
             return
@@ -235,8 +250,8 @@ class RaidenApp(ctk.CTk):
         rd = self.rd
         self._chain("Resolver e executar", [
             ("Lendo o cubo", lambda _: rd.sensor.read_for_solution(), self._show_state, "read"),
-            ("Calculando a solução", lambda prev: rd.solve(prev.data), self._show_solution,
-             "solve"),
+            ("Calculando a solução", lambda prev: rd.solve(prev.data),
+             self._show_and_play_solution, "solve"),
             ("Executando", lambda _: rd.execute(), None, None),
         ])
 
@@ -260,6 +275,10 @@ class RaidenApp(ctk.CTk):
             self.log.write("Nenhuma solução para executar. Resolva antes.", "warn")
             return
         seq = self._solution["robot_sequence"]
+        if self.runner.busy:
+            self.log.write("Aguarde a operação em andamento terminar.", "warn")
+            return
+        self.cube3d.play(from_letters(seq), "solução em execução")
         self._single("Executando a solução", lambda: self.rd.execute(seq))
 
     def on_send_sequence(self):
@@ -267,6 +286,11 @@ class RaidenApp(ctk.CTk):
         if not seq:
             self.log.write("Digite uma sequência de letras A–R.", "warn")
             return
+        if self.runner.busy:
+            self.log.write("Aguarde a operação em andamento terminar.", "warn")
+            return
+        if all("A" <= ch <= "R" for ch in seq):
+            self.cube3d.play(from_letters(seq), f"sequência {seq}")
         self._single(f"Executando {seq}", lambda: self.rd.execute(seq))
 
     # ------------------------------------------------------------------
@@ -345,7 +369,36 @@ class RaidenApp(ctk.CTk):
     def _show_state(self, res):
         self._state = res.data
         self.cube.show(res.data, caption="Última leitura do robô.")
-        self.tabs.set("Estado do cubo")
+        self.cube3d.load_state(res.data, time.strftime("leitura do robô às %H:%M"))
+        if self.tabs.get() == "Sensores":
+            self.tabs.set("Estado do cubo")
+
+    def _show_and_play_solution(self, res):
+        self._show_solution(res)
+        self.cube3d.play(res.data["solution"].split(), "solução em execução")
+
+    # ------------------------------------------------------------------
+    # Cubo 3D
+    # ------------------------------------------------------------------
+    def _on_tab(self):
+        if self.tabs.get() == "Cubo 3D":
+            self.cube3d.view.focus_set()
+
+    def queue_robot_moves(self, moves):
+        """Movimentos feitos no cubo 3D: vão ao robô em lote, um comando por vez."""
+        if self.rd is None:
+            return
+        self._robot_queue.extend(moves)
+        self._flush_robot_queue()
+
+    def _flush_robot_queue(self):
+        if not self._robot_queue or self.rd is None or self.runner.busy:
+            return
+        moves, self._robot_queue = self._robot_queue, []
+        letters = to_letters(moves)
+        rd = self.rd
+        self._chain(f"Cubo 3D → robô ({len(moves)})",
+                    [(f"Executando {' '.join(moves)}", lambda _: rd.execute(letters), None, None)])
 
     def _show_solution(self, res):
         self._solution = res.data
