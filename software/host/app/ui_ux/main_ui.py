@@ -17,6 +17,7 @@ from app.main_raiden import Raiden, Mode
 from app.ui_ux import settings as S
 from app.ui_ux.controls import ControlPanel
 from app.ui_ux.hud import CubeNet, LogPanel, SolutionPanel, StatusBar
+from app.ui_ux.progress import ProgressPanel
 
 
 class RaidenApp(ctk.CTk):
@@ -40,9 +41,11 @@ class RaidenApp(ctk.CTk):
             "connect": self.on_connect,
             "prepare": self.on_prepare,
             "solve_and_execute": self.on_solve_and_execute,
-            "scan": lambda: self._single("Scan", lambda: self.rd.scan()),
-            "calibrate": lambda: self._single("Calibração (c0)", lambda: self.rd.calibrate()),
-            "calibrate_ro": lambda: self._single("Calibração R/O (c1)", lambda: self.rd.calibrate_ro()),
+            "scan": lambda: self._single("Scan", lambda: self.rd.scan(), key="scan"),
+            "calibrate": lambda: self._single("Calibração (c0)", lambda: self.rd.calibrate(),
+                                              key="c0"),
+            "calibrate_ro": lambda: self._single("Calibração R/O (c1)",
+                                                 lambda: self.rd.calibrate_ro(), key="c1"),
             "sense": self.on_sense,
             "solve": self.on_solve,
             "execute": self.on_execute,
@@ -52,7 +55,7 @@ class RaidenApp(ctk.CTk):
         })
         self.controls.grid(row=0, column=0, sticky="nsw", padx=(10, 5), pady=10)
 
-        # Centro: cubo + solução.  Direita: registro, com a altura inteira.
+        # Centro: cubo + solução.  Direita: andamento + registro.
         center = ctk.CTkFrame(self, fg_color="transparent")
         center.grid(row=0, column=1, sticky="nsew", padx=5, pady=10)
         center.grid_columnconfigure(0, weight=1)
@@ -60,8 +63,14 @@ class RaidenApp(ctk.CTk):
         self.cube.grid(row=0, column=0, sticky="ew")
         self.solution = SolutionPanel(center)
         self.solution.grid(row=1, column=0, sticky="ew", pady=(10, 0))
-        self.log = LogPanel(self)
-        self.log.grid(row=0, column=2, sticky="nsew", padx=(5, 10), pady=10)
+        right = ctk.CTkFrame(self, fg_color="transparent")
+        right.grid(row=0, column=2, sticky="nsew", padx=(5, 10), pady=10)
+        right.grid_columnconfigure(0, weight=1)
+        right.grid_rowconfigure(1, weight=1)
+        self.progress = ProgressPanel(right)
+        self.progress.grid(row=0, column=0, sticky="ew")
+        self.log = LogPanel(right)
+        self.log.grid(row=1, column=0, sticky="nsew", pady=(10, 0))
         self.grid_columnconfigure(2, weight=1, minsize=340)
 
         self.status = StatusBar(self)
@@ -98,6 +107,7 @@ class RaidenApp(ctk.CTk):
 
     def _on_error(self, exc, tb):
         self.status.busy(None)
+        self.progress.finish(False)
         if isinstance(exc, ProtocolError):
             self.log.write(f"Serial/conexão: {exc}. Confira o cabo e reconecte.", "err")
         elif isinstance(exc, SerialConnectionError):
@@ -108,43 +118,56 @@ class RaidenApp(ctk.CTk):
             print(tb)
         self._refresh()
 
-    def _single(self, label, call, after=None):
-        """Etapa isolada: roda ``call()`` e registra o StepResult."""
-        def done(res):
-            self.log.result(res)
-            if after:
-                after(res)
-        self._start(label, lambda report: call(), on_done=done)
+    def _single(self, label, call, after=None, key=None):
+        """Etapa isolada: uma operação de uma etapa só."""
+        self._chain(label, [(label, lambda _: call(), after, key)])
 
     def _chain(self, label, stages, on_done=None):
         """Roda etapas em sequência e para na primeira falha.
 
-        stages: lista de (rótulo, função, após_sucesso) — a função recebe o
-        resultado da etapa anterior. Cada resultado aparece no log ao vivo.
+        stages: lista de (rótulo, função, após_sucesso, chave). A função recebe
+        o resultado da etapa anterior; a chave identifica a etapa no histórico
+        de tempos (None = sem estimativa). O painel de andamento e o registro
+        acompanham cada etapa ao vivo.
         """
         def work(report):
             prev = None
-            for stage_label, fn, _ in stages:
-                report(("stage", stage_label))
+            for i, (_, fn, _, _) in enumerate(stages):
+                report(("stage", i))
                 res = fn(prev)
-                report(("result", stage_label, res))
+                report(("result", i, res))
                 if not res.ok:
                     return res
                 prev = res
             return prev
 
         def progress(item):
+            i = item[1]
             if item[0] == "stage":
-                self.status.busy(item[1] + "…")
+                self.progress.stage_started(i)
+                self.status.busy(stages[i][0] + "…")
                 return
-            _, stage_label, res = item
+            res = item[2]
+            self.progress.stage_finished(i, res.ok)
             self.log.result(res)
-            for s_label, _, after in stages:
-                if s_label == stage_label and res.ok and after:
-                    after(res)
+            after = stages[i][2]
+            if res.ok and after:
+                after(res)
 
-        self.log.write(f"{label}: iniciando.")
-        self._start(label, work, on_done=on_done, on_progress=progress)
+        def done(res):
+            self.progress.finish(bool(res is not None and res.ok))
+            if on_done:
+                on_done(res)
+
+        if self.runner.busy:
+            self.log.write("Aguarde a operação em andamento terminar.", "warn")
+            return
+        mode = self.rd.mode if self.rd else "-"
+        self.progress.start(label, [s[0] for s in stages],
+                            [f"{mode}:{s[3]}" if s[3] else None for s in stages])
+        if len(stages) > 1:
+            self.log.write(f"{label}: iniciando.")
+        self._start(label, work, on_done=done, on_progress=progress)
 
     # ------------------------------------------------------------------
     # Conexão
@@ -182,17 +205,18 @@ class RaidenApp(ctk.CTk):
     def on_prepare(self):
         rd = self.rd
         self._chain("Preparar", [
-            ("Scan", lambda _: rd.scan(), None),
-            ("Calibração (c0)", lambda _: rd.calibrate(), None),
-            ("Calibração R/O (c1)", lambda _: rd.calibrate_ro(), None),
+            ("Scan", lambda _: rd.scan(), None, "scan"),
+            ("Calibração (c0)", lambda _: rd.calibrate(), None, "c0"),
+            ("Calibração R/O (c1)", lambda _: rd.calibrate_ro(), None, "c1"),
         ])
 
     def on_solve_and_execute(self):
         rd = self.rd
         self._chain("Resolver e executar", [
-            ("Lendo o cubo", lambda _: rd.sensor.read_for_solution(), self._show_state),
-            ("Calculando a solução", lambda prev: rd.solve(prev.data), self._show_solution),
-            ("Executando", lambda _: rd.execute(), None),
+            ("Lendo o cubo", lambda _: rd.sensor.read_for_solution(), self._show_state, "read"),
+            ("Calculando a solução", lambda prev: rd.solve(prev.data), self._show_solution,
+             "solve"),
+            ("Executando", lambda _: rd.execute(), None, None),
         ])
 
     # ------------------------------------------------------------------
@@ -200,7 +224,7 @@ class RaidenApp(ctk.CTk):
     # ------------------------------------------------------------------
     def on_sense(self):
         self._single("Sensoriando", lambda: self.rd.sense(),
-                     after=lambda r: r.ok and self._show_state(r))
+                     after=lambda r: r.ok and self._show_state(r), key="sense")
 
     def on_solve(self):
         if self._state is None:
@@ -208,7 +232,7 @@ class RaidenApp(ctk.CTk):
             return
         state = self._state
         self._single("Calculando a solução", lambda: self.rd.solve(state),
-                     after=lambda r: r.ok and self._show_solution(r))
+                     after=lambda r: r.ok and self._show_solution(r), key="solve")
 
     def on_execute(self):
         if not self._solution:
@@ -245,9 +269,9 @@ class RaidenApp(ctk.CTk):
         rd = self.rd
         stages = []
         if speed:
-            stages.append(("Ajustando velocidade", lambda _: rd.set_speed(int(speed)), None))
+            stages.append(("Ajustando velocidade", lambda _: rd.set_speed(int(speed)), None, None))
         if gap:
-            stages.append(("Ajustando pausa", lambda _: rd.set_gap(int(gap)), None))
+            stages.append(("Ajustando pausa", lambda _: rd.set_gap(int(gap)), None, None))
         self._chain("Configuração de movimento", stages)
 
     # ------------------------------------------------------------------

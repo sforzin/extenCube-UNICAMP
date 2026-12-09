@@ -118,8 +118,13 @@ resetar a placa. O método (Kociemba, ~20 movimentos, ou M2OP, didático,
 ~200) e a velocidade dos motores ficam em *Configuração* na interface
 (itens 8 e 9 no menu do terminal).
 
-Na interface, cada etapa aparece no *Registro* com ✓ ou ✗, o cubo lido é
-desenhado planificado e a solução fica visível antes da execução. Toda
+Na interface, o painel *Andamento* mostra um cronômetro da operação e a
+evolução de cada etapa (pendente ○, rodando ●, ✓ ou ✗, com o tempo de cada
+uma). A partir da segunda execução, ele usa os tempos anteriores para estimar
+quanto falta. Os tempos ficam em `~/.raiden/tempos.json`, separados por modo
+de operação (apagar o arquivo zera as estimativas). Cada etapa aparece também
+no *Registro*, o cubo lido é desenhado planificado e a solução fica visível
+antes da execução. Toda
 operação roda em segundo plano: a janela não congela durante o
 sensoriamento, e os botões ficam travados até a operação terminar.
 
