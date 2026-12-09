@@ -10,6 +10,7 @@ from tkinter import messagebox
 
 import customtkinter as ctk
 
+from common import StepResult
 from app.communication import SerialConnectionError
 from app.communication.embedded import ProtocolError
 from app.communication.outer import TaskRunner
@@ -18,6 +19,7 @@ from app.ui_ux import settings as S
 from app.ui_ux.controls import ControlPanel
 from app.ui_ux.hud import CubeNet, LogPanel, SolutionPanel, StatusBar
 from app.ui_ux.progress import ProgressPanel
+from app.ui_ux.sensors import SensorMap
 
 
 class RaidenApp(ctk.CTk):
@@ -41,7 +43,7 @@ class RaidenApp(ctk.CTk):
             "connect": self.on_connect,
             "prepare": self.on_prepare,
             "solve_and_execute": self.on_solve_and_execute,
-            "scan": lambda: self._single("Scan", lambda: self.rd.scan(), key="scan"),
+            "scan": self.on_scan,
             "calibrate": lambda: self._single("Calibração (c0)", lambda: self.rd.calibrate(),
                                               key="c0"),
             "calibrate_ro": lambda: self._single("Calibração R/O (c1)",
@@ -59,8 +61,16 @@ class RaidenApp(ctk.CTk):
         center = ctk.CTkFrame(self, fg_color="transparent")
         center.grid(row=0, column=1, sticky="nsew", padx=5, pady=10)
         center.grid_columnconfigure(0, weight=1)
-        self.cube = CubeNet(center)
-        self.cube.grid(row=0, column=0, sticky="ew")
+        self.tabs = ctk.CTkTabview(center, height=440)
+        self.tabs.grid(row=0, column=0, sticky="ew")
+        self.tabs.add("Estado do cubo")
+        self.tabs.add("Sensores")
+        self.cube = CubeNet(self.tabs.tab("Estado do cubo"), title=False, fg_color="transparent")
+        self.cube.pack(fill="both", expand=True)
+        self.sensor_map = SensorMap(self.tabs.tab("Sensores"), on_read=self.on_read_sensor,
+                                    on_scan=self.on_scan, on_read_all=self.on_read_all,
+                                    fg_color="transparent")
+        self.sensor_map.pack(fill="both", expand=True)
         self.solution = SolutionPanel(center)
         self.solution.grid(row=1, column=0, sticky="ew", pady=(10, 0))
         right = ctk.CTkFrame(self, fg_color="transparent")
@@ -85,6 +95,7 @@ class RaidenApp(ctk.CTk):
     # ------------------------------------------------------------------
     def _refresh(self):
         self.controls.set_state(connected=self.rd is not None, busy=self.runner.busy)
+        self.sensor_map.set_state(self.rd is not None and not self.runner.busy)
         self.status.connection(self.rd is not None, self._mode_label)
         self.status.method(self.rd.solver.method if self.rd else "")
 
@@ -125,16 +136,22 @@ class RaidenApp(ctk.CTk):
     def _chain(self, label, stages, on_done=None):
         """Roda etapas em sequência e para na primeira falha.
 
-        stages: lista de (rótulo, função, após_sucesso, chave). A função recebe
-        o resultado da etapa anterior; a chave identifica a etapa no histórico
-        de tempos (None = sem estimativa). O painel de andamento e o registro
-        acompanham cada etapa ao vivo.
+        stages: lista de (rótulo, função, após_sucesso, chave[, parcial]). A
+        função recebe o resultado da etapa anterior; a chave identifica a etapa
+        no histórico de tempos (None = sem estimativa). Se houver ``parcial``,
+        a função recebe também um ``report(x)`` e cada x chega a ``parcial(x)``
+        na thread da janela. O painel de andamento e o registro acompanham cada
+        etapa ao vivo.
         """
         def work(report):
             prev = None
-            for i, (_, fn, _, _) in enumerate(stages):
+            for i, stage in enumerate(stages):
                 report(("stage", i))
-                res = fn(prev)
+                fn = stage[1]
+                if len(stage) > 4:
+                    res = fn(prev, lambda x, i=i: report(("partial", i, x)))
+                else:
+                    res = fn(prev)
                 report(("result", i, res))
                 if not res.ok:
                     return res
@@ -143,6 +160,9 @@ class RaidenApp(ctk.CTk):
 
         def progress(item):
             i = item[1]
+            if item[0] == "partial":
+                stages[i][4](item[2])
+                return
             if item[0] == "stage":
                 self.progress.stage_started(i)
                 self.status.busy(stages[i][0] + "…")
@@ -150,6 +170,7 @@ class RaidenApp(ctk.CTk):
             res = item[2]
             self.progress.stage_finished(i, res.ok)
             self.log.result(res)
+            self._on_result(res)
             after = stages[i][2]
             if res.ok and after:
                 after(res)
@@ -275,11 +296,56 @@ class RaidenApp(ctk.CTk):
         self._chain("Configuração de movimento", stages)
 
     # ------------------------------------------------------------------
+    # Sensores (scan e leitura individual k_<ns>*)
+    # ------------------------------------------------------------------
+    def on_scan(self):
+        self._single("Scan", lambda: self.rd.scan(), key="scan")
+
+    def on_read_sensor(self, ns):
+        if self.rd is None:
+            self.log.write("Conecte antes de ler um sensor.", "warn")
+            return
+        tag = S.SENSORS[ns][0]
+        self._single(f"Lendo sensor {tag}", lambda: self.rd.sensor.read_sensor(ns), key="k")
+
+    def on_read_all(self):
+        rd = self.rd
+        n = len(S.SENSORS)
+
+        def read_all(_, report):
+            colors = []
+            for ns in range(n):
+                r = rd.sensor.read_sensor(ns)
+                report(r)
+                colors.append(r.data["color"])
+            ok = all(c not in (None, "X") for c in colors)
+            own = sum(1 for ns, c in enumerate(colors) if c == S.FACE_CENTER[S.SENSORS[ns][1]])
+            bad = [S.SENSORS[ns][0] for ns, c in enumerate(colors) if c in (None, "X")]
+            msg = f"{n} sensores lidos; {own}/{n} com a cor da própria face."
+            if bad:
+                msg += f" Leitura inválida: {', '.join(bad)}."
+            return StepResult(ok, "read_all", data=colors, message=msg)
+
+        self.sensor_map.clear_reads()
+        self._chain("Ler todos os sensores",
+                    [("Lendo os 12 sensores", read_all, None, "k_all", self._on_result)])
+
+    def _on_result(self, res):
+        """Atualiza o mapa dos sensores com resultados que trazem dados deles."""
+        if res.step == "scan" and isinstance(res.data, list):
+            self.sensor_map.set_scan(res.data)
+            if not res.ok:
+                self.tabs.set("Sensores")        # mostra qual sensor está mudo
+        elif res.step == "read_sensor" and isinstance(res.data, dict):
+            self.sensor_map.set_read(res.data["ns"], res.data["color"])
+
+    # ------------------------------------------------------------------
     # Atualização da visualização
     # ------------------------------------------------------------------
     def _show_state(self, res):
         self._state = res.data
         self.cube.show(res.data, caption="Última leitura do robô.")
+        self.tabs.set("Estado do cubo")
 
     def _show_solution(self, res):
         self._solution = res.data

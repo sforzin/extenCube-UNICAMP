@@ -47,3 +47,13 @@ WARN_COLOR = "#FB8C00"
 # Modos de operação (valores iguais a app.main_raiden.Mode).
 MODES = {"Demo": "demo", "Uno dummy": "uno_dummy", "Real": "real"}
 METHODS = ["kociemba", "m2op"]
+
+# Os 12 sensores (contracts/sensor_map.md): NS -> (tag, face, posição lida no
+# HOME). A posição no HOME é POS[face][papel][0] em sense_complete.cpp.
+SENSORS = [
+    ("Uq", "U", 0), ("Uc", "U", 1), ("Rq", "R", 0), ("Rc", "R", 1),
+    ("Fq", "F", 0), ("Fc", "F", 1), ("Dq", "D", 6), ("Dc", "D", 7),
+    ("Lq", "L", 0), ("Lc", "L", 1), ("Bq", "B", 0), ("Bc", "B", 1),
+]
+# NS -> canal físico do mux (MUX_CHANNEL em scan.cpp). O s0* responde por canal.
+MUX_CHANNEL = [2, 3, 4, 5, 6, 7, 10, 11, 8, 9, 0, 1]

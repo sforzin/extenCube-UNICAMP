@@ -118,6 +118,13 @@ resetar a placa. O método (Kociemba, ~20 movimentos, ou M2OP, didático,
 ~200) e a velocidade dos motores ficam em *Configuração* na interface
 (itens 8 e 9 no menu do terminal).
 
+A aba *Sensores* mostra os 12 sensores na casa que cada um lê com o cubo no
+HOME. A borda indica o resultado do último scan (verde responde, vermelha
+muda) e o preenchimento, a última cor lida. Clicar num sensor faz a leitura só
+dele (`k_<ns>*`), e *Ler todos* lê os 12 em sequência. Com o cubo resolvido,
+cada sensor deve ler a cor do centro da sua face. Se um scan acusar sensor
+mudo, a interface abre essa aba sozinha.
+
 Na interface, o painel *Andamento* mostra um cronômetro da operação e a
 evolução de cada etapa (pendente ○, rodando ●, ✓ ou ✗, com o tempo de cada
 uma). A partir da segunda execução, ele usa os tempos anteriores para estimar

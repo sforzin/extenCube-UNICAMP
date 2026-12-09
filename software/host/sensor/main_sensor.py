@@ -19,6 +19,7 @@ from typing import Any, Optional
 from common import StepResult
 
 from app.communication.embedded import (
+    InvalidSensorError,
     CalibrationReadError,
     CalibrationPremiseError,
     SenseIncompleteError,
@@ -101,6 +102,24 @@ class SensorFlow:
         return StepResult(True, "calibrate_ro", data=ref,
                           message=f"Calibração R/O OK. Face mais apertada: {tight} "
                                   f"({ref[tight]['R']:.1f} / {ref[tight]['O']:.1f}).")
+
+    def read_sensor(self, ns: int) -> StepResult:
+        """k_<ns>* — diagnóstico: cor lida por um único sensor lógico.
+
+        É a classificação por adesivo (o R/O é só o palpite do limiar, sem a
+        resolução por peça do r0*). data = {"ns": ns, "color": char ou 'X'}.
+        """
+        try:
+            color = self._link.read_color(ns)        # ProtocolError propaga
+        except (ValueError, InvalidSensorError):
+            return StepResult(False, "read_sensor", error=3,
+                              data={"ns": ns, "color": None},
+                              message=f"Sensor inválido: NS {ns} (use 0..11).")
+        if color == "X":
+            return StepResult(False, "read_sensor", data={"ns": ns, "color": "X"},
+                              message=f"Sensor NS {ns}: leitura inválida (X).")
+        return StepResult(True, "read_sensor", data={"ns": ns, "color": color},
+                          message=f"Sensor NS {ns}: {color}.")
 
     # ------------------------------------------------------------------
     # Fluxos — encadeiam etapas e PARAM na primeira falha

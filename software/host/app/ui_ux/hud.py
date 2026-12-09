@@ -8,54 +8,71 @@ import customtkinter as ctk
 from app.ui_ux import settings as S
 
 
+def resolve_bg(widget):
+    """Cor de fundo efetiva de um widget CTk (sobe pelos pais se 'transparent')."""
+    w = widget
+    while w is not None:
+        try:
+            color = w.cget("fg_color")
+        except (ValueError, tk.TclError):
+            color = None
+        if color and color != "transparent":
+            if isinstance(color, (list, tuple)):
+                color = color[1] if ctk.get_appearance_mode() == "Dark" else color[0]
+            return color
+        w = w.master
+    return "#2b2b2b"
+
+
+def net_size():
+    """(largura, altura) da planificação em pixels."""
+    face_px = 3 * (S.STICKER_PX + S.STICKER_GAP)
+    return 4 * face_px + 3 * S.FACE_GAP, 3 * face_px + 2 * S.FACE_GAP
+
+
+def sticker_xy(face, grid_i):
+    """Canto superior esquerdo do adesivo ``grid_i`` (0..8, linha a linha) da face."""
+    cell = S.STICKER_PX + S.STICKER_GAP
+    face_px = 3 * cell
+    col, row = S.NET_LAYOUT[face]
+    return (col * (face_px + S.FACE_GAP) + (grid_i % 3) * cell,
+            row * (face_px + S.FACE_GAP) + (grid_i // 3) * cell)
+
+
 class CubeNet(ctk.CTkFrame):
     """Planificação do cubo em cruz, desenhada a partir de state[face][pos]."""
 
-    def __init__(self, master):
-        super().__init__(master)
-        cell = S.STICKER_PX + S.STICKER_GAP
-        self._face_px = 3 * cell
-        width = 4 * self._face_px + 3 * S.FACE_GAP
-        height = 3 * self._face_px + 2 * S.FACE_GAP
-
-        ctk.CTkLabel(self, text="Estado do cubo",
-                     font=ctk.CTkFont(size=15, weight="bold")).pack(anchor="w", padx=12, pady=(10, 0))
+    def __init__(self, master, title=True, **kw):
+        super().__init__(master, **kw)
+        width, height = net_size()
+        if title:
+            ctk.CTkLabel(self, text="Estado do cubo",
+                         font=ctk.CTkFont(size=15, weight="bold")).pack(anchor="w", padx=12, pady=(10, 0))
         self._caption = ctk.CTkLabel(self, text="Nenhuma leitura ainda.",
                                      text_color=S.INFO_COLOR)
         self._caption.pack(anchor="w", padx=12)
         self._canvas = tk.Canvas(self, width=width, height=height,
-                                 highlightthickness=0, bg=self._bg())
+                                 highlightthickness=0, bg=resolve_bg(self))
         self._canvas.pack(padx=12, pady=10)
         self.show(None)
-
-    def _bg(self):
-        color = self.cget("fg_color")
-        if isinstance(color, (list, tuple)):
-            color = color[1] if ctk.get_appearance_mode() == "Dark" else color[0]
-        return color
 
     def show(self, state, caption=None):
         """Desenha o estado (6x8, ordem URFDLB) ou só os centros se None."""
         c = self._canvas
         c.delete("all")
-        cell = S.STICKER_PX + S.STICKER_GAP
         for f, face in enumerate(S.FACES):
-            col, row = S.NET_LAYOUT[face]
-            x0 = col * (self._face_px + S.FACE_GAP)
-            y0 = row * (self._face_px + S.FACE_GAP)
             grid = [None] * 9
             grid[4] = S.FACE_CENTER[face]
             if state is not None:
                 for pos in range(8):
                     grid[S.CW_TO_GRID[pos]] = state[f][pos]
             for i, ch in enumerate(grid):
-                x = x0 + (i % 3) * cell
-                y = y0 + (i // 3) * cell
+                x, y = sticker_xy(face, i)
                 c.create_rectangle(x, y, x + S.STICKER_PX, y + S.STICKER_PX,
                                    fill=S.STICKER_COLORS.get(ch, S.STICKER_COLORS[None]),
                                    outline="#111111", width=1)
-            c.create_text(x0 + self._face_px / 2 - S.STICKER_GAP / 2,
-                          y0 + self._face_px / 2 - S.STICKER_GAP / 2,
+            x, y = sticker_xy(face, 4)
+            c.create_text(x + S.STICKER_PX / 2, y + S.STICKER_PX / 2,
                           text=face, fill="#111111", font=("Segoe UI", 11, "bold"))
         if caption is not None:
             self._caption.configure(text=caption)
@@ -71,7 +88,7 @@ class SolutionPanel(ctk.CTkFrame):
         self._summary = ctk.CTkLabel(self, text="Nenhuma solução calculada.",
                                      text_color=S.INFO_COLOR)
         self._summary.pack(anchor="w", padx=12)
-        self._text = ctk.CTkTextbox(self, height=110, wrap="word",
+        self._text = ctk.CTkTextbox(self, height=80, wrap="word",
                                     font=ctk.CTkFont(family="Consolas", size=12))
         self._text.pack(fill="x", padx=12, pady=(4, 10))
         self._text.configure(state="disabled")
